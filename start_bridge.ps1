@@ -91,6 +91,15 @@ function Get-BridgeHealth {
     }
 }
 
+function Show-BridgeWarnings {
+    param($Health)
+    if (-not $Health) { return }
+    $warnings = @($Health.warnings | Where-Object { $_ })
+    if ($warnings.Count -eq 0) { return }
+    Write-Host 'Bridge warning(s):'
+    foreach ($warning in $warnings) { Write-Host ("  {0}" -f $warning) }
+}
+
 function Test-PortInUse {
     # Plain TCP connect: Get-NetTCPConnection uses WMI on some machines and can
     # hang. A listener that is not our bridge makes /health fail, so test the
@@ -170,6 +179,7 @@ if ($h) {
     if ($h.pid -eq $GamePid -and $h.cliRunning) {
         Write-Host ("Bridge is already running for this game (PID {0}, clients={1}, messages={2})." -f $h.pid, $h.clients, $h.messages)
         Write-Host 'Nothing to do - keep playing.'
+        Show-BridgeWarnings $h
         exit 0
     }
     Write-Host ("Stopping old bridge (bound to PID {0})..." -f $h.pid)
@@ -181,6 +191,23 @@ if ($h) {
     }
     if (Get-BridgeHealth) {
         Write-Host 'The old bridge did not stop within 15 s (port 2333 is still in use). Close it manually and retry.'
+        exit 1
+    }
+    # /health can stop answering a moment before the old listener actually
+    # closes its socket. Give the port a short grace period so the TCP
+    # pre-check below does not mistake the closing old bridge for another
+    # program (the previous one-shot probe could report a false conflict).
+    $portDeadline = (Get-Date).AddSeconds(5)
+    $portFree = $false
+    while ((Get-Date) -lt $portDeadline) {
+        if (-not (Test-PortInUse -HostName '127.0.0.1' -Port 2333 -TimeoutMs 500)) {
+            $portFree = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $portFree) {
+        Write-Host 'The old bridge stopped answering /health, but port 2333 is still open. Close it manually and retry.'
         exit 1
     }
 }
@@ -201,7 +228,15 @@ try {
     exit 1
 }
 $rc = 0
-try { $rc = Invoke-Python $py @('-c', 'import aiohttp') } catch { $rc = 1 }
+# Only locate aiohttp here; do not import it. Importing aiohttp calls
+# platform.system() -> WMI, which can hang on some Windows machines. The
+# bridge patches platform before importing aiohttp itself. The chr(...) spelling
+# keeps the command quote-free for the same PS 5.1/7 reason as the probe above.
+try {
+    $rc = Invoke-Python $py @('-c', 'import importlib.util,sys;sys.exit(0 if importlib.util.find_spec(chr(97)+chr(105)+chr(111)+chr(104)+chr(116)+chr(116)+chr(112)) else 1)')
+} catch {
+    $rc = 1
+}
 if ($rc -ne 0) {
     Write-Host 'Python is missing the aiohttp package. Install it with:'
     Write-Host ("  `"{0}`" -m pip install aiohttp" -f $py.Exe)
@@ -242,6 +277,7 @@ while ((Get-Date) -lt $deadline) {
 if ($ready) {
     Write-Host ("Bridge is ready: PID {0}, ws://127.0.0.1:2333/api/ws/text/origin, clients={1}" -f $h.pid, $h.clients)
     Write-Host 'Keep playing. If your frontend has not connected yet, connect it to the WS URL above.'
+    Show-BridgeWarnings $h
     exit 0
 }
 Write-Host 'Bridge did not become ready within 45 s. Last lines of the log:'

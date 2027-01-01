@@ -52,7 +52,7 @@ start_bridge.cmd
 
 `py -3-64` picks a 64-bit Python; without the `py` launcher, create `.venv` with the 64-bit Python you want (`<path>\python.exe -m venv .venv`). Installing into `.venv` avoids installing the dependency into a different PATH `python` than the launcher ends up using.
 
-`start_bridge.cmd` finds `sakuranouta.exe`, checks `http://127.0.0.1:2333/health`, starts the bridge as a hidden detached process if needed, and waits for the first successful injection (`injector exit=0`). If another program already owns port 2333 it now says so immediately instead of waiting for the 45 s timeout. Close the launcher window afterwards; the bridge keeps running.
+`start_bridge.cmd` finds `sakuranouta.exe`, checks `http://127.0.0.1:2333/health`, starts the bridge as a hidden detached process if needed, and waits for the first successful injection (`injector exit=0`). If another program already owns port 2333 it now says so immediately instead of waiting for the 45 s timeout. The `.cmd` forwards the launcher exit code (`0` = ready or already running, `1` = failed), so scripted callers can detect failure; a double-click keeps the window open with `pause`. Close the launcher window afterwards; the bridge keeps running.
 
 Optional arguments (forwarded to `start_bridge.ps1`):
 
@@ -89,21 +89,21 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout (UTF-
   - drops `「」（）『』` indent samples and marker-only frames;
   - treats frames with ≥2 leading indent markers or a leading `YYYY/MM/DD HH:MM` backlog timestamp as history (dropped, and **not** added to the seen cache); a dialogue line that merely mentions a date mid-sentence is kept;
   - drops consecutive duplicates and already-seen lines within the session;
-  - turns choice frames into `【选择】1. ... 2. ...` using `known_choices_cn.json` (17 option sets extracted read-only from the Steam CN script) and a generic splitter fallback.
+  - turns choice frames into `【选择】1. ... 2. ...` using `known_choices_cn.json` (17 option sets extracted read-only from the Steam CN script) and a generic splitter fallback. If the JSON is missing, unreadable, or malformed, the bridge writes a `WARN` line, exposes it in `/health` (`warnings`), and `start_bridge.cmd` prints it; option detection still falls back to the generic splitter instead of failing.
 - Broadcasts each accepted line to every WebSocket client. The bridge is frontend-neutral; it was verified with a WebSocket client.
 - If `TextractorCLI.exe` exits, the bridge stops instead of idling forever. Closing only the game window can leave `TextractorCLI.exe` alive and the bridge still holding port 2333: stop it with `POST /shutdown`, or just start the game again and rerun `start_bridge.cmd` (it replaces an old bridge).
-- Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder.
+- Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder. When the queue overflows, the oldest frames are dropped and reported as aggregated `QUEUE FULL: dropped N oldest line(s) ...` lines (count + total), not one line per dropped frame, so a frame flood does not turn the log into an extra bottleneck. `ws_probe.log` also rotates at 5 MB.
 
 ### HTTP / WS API
 
 | Endpoint | Purpose |
 |---|---|
 | `ws://127.0.0.1:2333/api/ws/text/origin` | subscribe to cleaned UTF-8 text frames (no request message needed) |
-| `GET http://127.0.0.1:2333/health` | `{"service":"sakura-no-uta-steam-hook-bridge", "pid":..., "cliRunning":true, "clients":..., "messages":..., "lastCode":"HS65001#-44@14015AFBA", "lastAt":..., "lastText":...}` |
+| `GET http://127.0.0.1:2333/health` | `{"service":"sakura-no-uta-steam-hook-bridge","pid":12345,"cliRunning":true,"clients":1,"messages":4,"knownChoices":17,"warnings":[],"queueDropped":0,"lastCode":"HS65001#-44@14015AFBA","lastAt":"2027-01-01T12:16:33","lastText":"..."}` |
 | `POST http://127.0.0.1:2333/api/textinput` | broadcast a test string to WS clients; body is JSON `{"text":"..."}` (a form field `text` is also accepted). `GET` returns 405. |
 | `POST http://127.0.0.1:2333/shutdown` | stop the bridge |
 
-The bridge binds to loopback only and rejects requests whose `Origin` header is a non-local web origin (cross-site pages cannot read the stream, inject text, or shut it down). For the read endpoints (WS, health), frontends opened from a local file (`Origin: null` / `file://`), served from `localhost`/`127.0.0.1`/`[::1]`, or from Tauri's local webview (`http(s)://tauri.localhost`), or sending no `Origin` header are allowed; a frontend served from some other origin will get HTTP 403. `textinput` and `shutdown` are POST-only, so a cross-site page cannot trigger them with a simple GET (an image tag or a link); on those two write endpoints an opaque `null`/`file://` origin is also rejected, because a sandboxed cross-site iframe can send `Origin: null` with a form POST. Use native tooling (no `Origin`: curl, PowerShell) or a loopback/Tauri origin for them; a local-file page can still subscribe to the WS stream.
+The bridge binds to loopback only and rejects cross-site and opaque origins on every endpoint (WS stream, `/health`, `/api/textinput`, `/shutdown`), so a cross-site page cannot read the stream, inject text, or shut it down. Allowed callers are: native tooling that sends no `Origin` header (curl, PowerShell, Python websockets); pages served from `localhost`/`127.0.0.1`/`[::1]` (http/https/ws/wss); and Tauri's local webview (`http(s)://tauri.localhost` or `tauri://localhost`). `Origin: null`, empty, and `file://` origins are rejected everywhere, including the read endpoints: Chrome sends `Origin: null` for a local-file page, but a sandboxed cross-site iframe sends the same value, so a local-file page must be served from loopback (or a Tauri webview) to connect; otherwise it gets HTTP 403. `textinput` and `shutdown` are also POST-only, so a cross-site page cannot trigger them with a simple GET (an image tag or a link).
 
 Test client and a manual text injection:
 
@@ -119,7 +119,7 @@ Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
 
 - **Exact build only.** H-code, RVA `0x15AFBA`, context `0x1A5771` and the exe SHA-256 above belong together (v1.0.1 / 27669301). Tested with the official upgrade patch installed; the exe is the same with or without the patch.
 - **Textractor build pinned.** Verified with `Textractor_260801.zip` from the Chenx221 fork's `dev` release (SHA-256 `86346c71ba961e993b8b40419d8720204ccaf8fe20606bbd267eb765ba2ff2ef`). Newer builds may work but are not verified here.
-- **No game data is bundled** except `known_choices_cn.json` (17 short CN choice strings needed for reliable option splitting) and a few short lines in tests. Game content remains the property of its rights holders. Delete the JSON and the filter falls back to the generic splitter.
+- **No game data is bundled** except `known_choices_cn.json` (17 short CN choice strings needed for reliable option splitting) and a few short lines in tests. Game content remains the property of its rights holders. Delete the JSON and the filter falls back to the generic splitter; a missing or corrupt table is reported as a warning (bridge log, `/health`, launcher).
 - **CN option table only.** Other languages fall back to the 1-marker/generic splitter; unknown option frames inside a cumulative 0-marker frame may stay attached to the dialogue.
 - **Same-session history.** Backlog/save/load frames are dropped without filling the seen cache, so replaying after a rollback re-emits lines. Lines already emitted in this bridge session are still suppressed if replayed (global `seen`).
 - **Do not** run two bridges at once, or start LunaTranslator on the same 2333 port.
@@ -136,9 +136,9 @@ Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
 ├─ inject_textractor.py                  LoadLibraryW injector (needs no C compiler)
 ├─ text_filter.py                        Artemis thread filter / choice splitter
 ├─ known_choices_cn.json                 17 CN option sets (see caveat above)
-├─ test_text_filter.py                   27 filter unit tests
+├─ test_text_filter.py                   29 filter unit tests
 ├─ test_origin_policy.py                 11 origin-policy unit tests (no aiohttp needed)
-├─ ws_probe.py                           minimal WS capture client
+├─ ws_probe.py                           minimal WS capture client (rotates its log at 5 MB)
 ├─ requirements.txt                      aiohttp
 ├─ LICENSE                               MIT
 ├─ NOTICE                                third-party / game-text notices
@@ -161,7 +161,9 @@ Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
 - Text reached the WebSocket client, including choice frames and post-choice lines.
 - The bridge was restarted from a different folder and re-injected successfully on the same game process (`injector exit=0`, `pipe connected`); a text line after that restart was not captured because the game was closed before the next advance.
 - **2027-01-01 12:16 — hardened bridge (`8d07ba9`) verified end-to-end**: `injector exit=0`, `clients=1`, four accepted frames in one session, including `【选择】1. 我其实也挺感谢你的。 2. 要是现在不照办，谁知道你之后会怎么说我。` followed by the post-choice line `直哉「要是现在不照办，谁知道你之后会怎么说我。」`; marker-only history frames were dropped. Live checks: `GET /api/textinput` → 405, and `POST` to `textinput`/`shutdown` with `Origin: https://evil.example` or `Origin: null` → 403.
-- `python -m unittest -v test_text_filter test_origin_policy` → 27 filter + 11 origin tests OK (38 total).
+- **2027-01-01 — review follow-up**: WS and `/health` now reject opaque origins (`Origin: null`, empty, `file://`) like the write endpoints, so a sandboxed cross-site iframe can no longer subscribe or read `lastText`; `start_bridge.cmd` forwards the launcher exit code; a missing or corrupt `known_choices_cn.json` warns in the bridge log, `/health` and the launcher instead of falling back silently; queue drops are reported as aggregated counts; `ws_probe.log` rotates at 5 MB; the Chinese `/health` example now matches the English one. The launcher's aiohttp probe only locates the module (`find_spec`) instead of importing it, because importing aiohttp hits the WMI hang on some machines; the bridge and `ws_probe.py` patch `platform` before importing aiohttp.
+- Verified this round with unit tests and an aiohttp test-server smoke test (no new live game session): WS/health with no `Origin`, loopback and Tauri origins → 200/connected; `Origin: null`, empty, `file://` and cross-site → 403; `GET /api/textinput` → 405; corrupt option JSON surfaced in `/health`; 600 simulated queue drops produced 3 aggregated `QUEUE FULL` log lines; `ws_probe.py` rotated a 5 MB log to `.1`; a stub launcher confirmed `start_bridge.cmd` returns 0/1/7 as given by `start_bridge.ps1`, and both PowerShell 5.1 and 7.7 parse the launcher.
+- `python -m unittest -v test_text_filter test_origin_policy` → 29 filter + 11 origin tests OK (40 total).
 
 Longer notes: [docs/FINDINGS.md](docs/FINDINGS.md).
 

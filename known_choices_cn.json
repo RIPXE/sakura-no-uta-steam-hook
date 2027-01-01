@@ -1,6 +1,6 @@
 {
  "language": "cn",
- "note": "Unique select option sets extracted read-only from the scripts in the game's sakuranouta.pfs and sakuranouta.pfs.102 archives (build 27669301).",
+ "note": "Unique select option sets extracted read-only from the scripts in the game's sakuranouta.pfs and its sakuranouta.pfs.102 split data file (both files exist in the Steam install; build 27669301).",
  "choices": [
   [
    "就算是这样，也没必要自称“精神上的妹妹”吧？",

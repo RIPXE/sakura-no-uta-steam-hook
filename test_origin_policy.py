@@ -11,12 +11,18 @@ class FakeRequest:
 class OriginPolicyTest(unittest.TestCase):
     def test_missing_origin_is_allowed_for_native_clients(self):
         self.assertTrue(origin_allowed(FakeRequest()))
+        self.assertTrue(write_origin_allowed(FakeRequest()))
         self.assertTrue(origin_header_allowed(None))
 
-    def test_opaque_and_file_origins_are_allowed_for_local_frontends(self):
-        self.assertTrue(origin_header_allowed("null"))
-        self.assertTrue(origin_header_allowed(""))
-        self.assertTrue(origin_header_allowed("file:///C:/app/index.html"))
+    def test_opaque_and_file_origins_are_rejected_everywhere(self):
+        # Chrome sends Origin: null for a local-file page, but a sandboxed
+        # cross-site iframe has an opaque origin too. Accepting it on the WS
+        # read endpoint (or /health) would let any web page read the game text.
+        for origin in ("null", "", "file:///C:/app/index.html"):
+            with self.subTest(origin=origin):
+                self.assertFalse(origin_header_allowed(origin))
+                self.assertFalse(origin_allowed(FakeRequest(origin)))
+                self.assertFalse(write_origin_allowed(FakeRequest(origin)))
 
     def test_loopback_origins_are_allowed(self):
         for origin in (
@@ -30,6 +36,7 @@ class OriginPolicyTest(unittest.TestCase):
         ):
             with self.subTest(origin=origin):
                 self.assertTrue(origin_header_allowed(origin))
+                self.assertTrue(origin_allowed(FakeRequest(origin)))
 
     def test_tauri_webview_origins_are_allowed(self):
         for origin in (
@@ -40,6 +47,7 @@ class OriginPolicyTest(unittest.TestCase):
         ):
             with self.subTest(origin=origin):
                 self.assertTrue(origin_header_allowed(origin))
+                self.assertTrue(origin_allowed(FakeRequest(origin)))
 
     def test_remote_web_origins_are_rejected(self):
         for origin in (
@@ -52,6 +60,7 @@ class OriginPolicyTest(unittest.TestCase):
         ):
             with self.subTest(origin=origin):
                 self.assertFalse(origin_header_allowed(origin))
+                self.assertFalse(origin_allowed(FakeRequest(origin)))
 
     def test_lookalike_local_hostnames_are_rejected(self):
         for origin in (
@@ -74,6 +83,8 @@ class OriginPolicyTest(unittest.TestCase):
         self.assertTrue(origin_allowed(FakeRequest("http://127.0.0.1:5173")))
         self.assertTrue(origin_allowed(FakeRequest("http://tauri.localhost")))
         self.assertFalse(origin_allowed(FakeRequest("https://evil.example")))
+        self.assertFalse(origin_allowed(FakeRequest("null")))
+        self.assertFalse(origin_allowed(FakeRequest("file:///C:/app/index.html")))
 
     def test_write_endpoints_reject_opaque_origins(self):
         # A sandboxed cross-site iframe can send Origin: null with a form POST,

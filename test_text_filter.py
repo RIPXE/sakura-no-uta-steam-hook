@@ -1,4 +1,8 @@
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
 
 from text_filter import ArtemisTextFilter
 
@@ -189,6 +193,37 @@ class ArtemisTextFilterTest(unittest.TestCase):
             self.filter.clean(GOOD, frame),
             "【选择】1. 去教会。 2. 在医院等。",
         )
+
+    def test_corrupt_known_choices_json_warns_and_still_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "known_choices_cn.json"
+            path.write_text("{ this is not valid json", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                choice_filter = ArtemisTextFilter(known_choices_path=path)
+            self.assertEqual(choice_filter.known_choices, [])
+            self.assertIn("invalid JSON", stderr.getvalue())
+            self.assertTrue(
+                any("invalid JSON" in warning for warning in choice_filter.warnings)
+            )
+            self.assertEqual(
+                choice_filter.clean(GOOD, M + "去教会。在医院等。"),
+                "【选择】1. 去教会。 2. 在医院等。",
+            )
+
+    def test_missing_known_choices_file_warns_and_still_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "known_choices_cn.json"
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                choice_filter = ArtemisTextFilter(known_choices_path=path)
+            self.assertEqual(choice_filter.known_choices, [])
+            self.assertIn("not found", stderr.getvalue())
+            self.assertTrue(
+                any("not found" in warning for warning in choice_filter.warnings)
+            )
+            self.assertEqual(
+                choice_filter.clean(GOOD, M + "去教会。在医院等。"),
+                "【选择】1. 去教会。 2. 在医院等。",
+            )
 
 
 if __name__ == "__main__":

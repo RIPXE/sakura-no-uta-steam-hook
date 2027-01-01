@@ -51,7 +51,7 @@ start_bridge.cmd
 
 `py -3-64` 会选 64 位 Python；没有 `py` 启动器就用你要用的 64 位 Python 建环境（`<path>\python.exe -m venv .venv`）。装进 `.venv` 可以避免依赖被装进 PATH 里另一个 `python`、而启动器最终用了别的解释器。
 
-`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。若 2333 已被别的程序占用，现在会立刻说明，不再干等 45 秒超时。之后关掉启动器窗口不影响桥。
+`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。若 2333 已被别的程序占用，现在会立刻说明，不再干等 45 秒超时。`.cmd` 会把启动器的退出码传出去（`0` = 就绪或无需操作，`1` = 失败），脚本化调用可以据此判断；双击运行时仍会 `pause` 停住窗口。之后关掉启动器窗口不影响桥。
 
 可选参数：
 
@@ -88,21 +88,21 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
   - 丢弃 `「」（）『』` 缩进样本与只有标记的帧；
   - 行首 ≥2 个标记、或行首是 `YYYY/MM/DD HH:MM` backlog 时间戳的帧视为 backlog/历史（丢弃且**不写入**已读缓存）；台词正文里只是提到日期不会被当成历史；
   - 丢弃连续重复、本会话已发过的行；
-  - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。
+  - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。若 JSON 缺失、读不了或格式损坏，桥会写 `WARN` 日志、在 `/health` 的 `warnings` 里给出提示，`start_bridge.cmd` 也会打印；选项识别仍退回通用切分，不会因此启动失败。
 - 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（用 WebSocket 客户端验证过）。
 - `TextractorCLI.exe` 退出后桥会跟着停止，不会一直空转。只关游戏窗口时 `TextractorCLI.exe` 可能还活着、桥仍占着 2333：用 `POST /shutdown` 停掉，或重开游戏后直接再跑一次 `start_bridge.cmd`（会自动替换旧桥）。
-- 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。
+- 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。队列满时丢最旧的行，并按聚合的 `QUEUE FULL: dropped N oldest line(s) ...`（计数 + 总数）记录，不再每丢一帧写一条，避免帧洪水时日志本身变成额外负担。`ws_probe.log` 也按 5 MB 轮转。
 
 ### HTTP / WS 接口
 
 | 端点 | 用途 |
 |---|---|
 | `ws://127.0.0.1:2333/api/ws/text/origin` | 订阅清洗后的 UTF-8 文本帧（连上就收，无需先发消息） |
-| `GET http://127.0.0.1:2333/health` | `{"service":"sakura-no-uta-steam-hook-bridge", "pid":..., "cliRunning":true, "clients":..., "messages":..., "lastCode":"HS65001#-44@14015AFBA", ...}` |
+| `GET http://127.0.0.1:2333/health` | `{"service":"sakura-no-uta-steam-hook-bridge","pid":12345,"cliRunning":true,"clients":1,"messages":4,"knownChoices":17,"warnings":[],"queueDropped":0,"lastCode":"HS65001#-44@14015AFBA","lastAt":"2027-01-01T12:16:33","lastText":"..."}` |
 | `POST http://127.0.0.1:2333/api/textinput` | 广播测试文本；JSON body `{"text":"..."}`（也接受表单字段 `text`）；`GET` 返回 405 |
 | `POST http://127.0.0.1:2333/shutdown` | 停桥 |
 
-桥只监听本地回环，并拒绝 `Origin` 为非本地网页来源的请求（跨站网页不能读文本流、注入文本或关掉桥）。读接口（WS、health）允许从本地文件打开（`Origin: null` / `file://`）、由 `localhost`/`127.0.0.1`/`[::1]` 提供服务、Tauri 本地 webview（`http(s)://tauri.localhost`）、或不带 `Origin` 头的前端；由其他来源提供服务的前端会收到 HTTP 403。`textinput` 与 `shutdown` 只接受 POST，跨站网页无法用 `<img>`/链接这类简单 GET 触发；这两个写接口还拒绝 `null`/`file://` 来源（沙箱化的跨站 iframe 可以用表单 POST 发出 `Origin: null`）。写接口请用不带 `Origin` 的原生工具（curl、PowerShell）或回环/Tauri 来源；本地文件页面仍可订阅 WS 文本流。
+桥只监听本地回环，并且**所有端点**（WS、`/health`、`/api/textinput`、`/shutdown`）都拒绝跨站与不透明来源，因此跨站网页不能读文本流、注入文本或关掉桥。允许的调用方是：不带 `Origin` 头的原生工具（curl、PowerShell、Python websockets）；由 `localhost`/`127.0.0.1`/`[::1]` 提供的页面（http/https/ws/wss）；以及 Tauri 本地 webview（`http(s)://tauri.localhost` 或 `tauri://localhost`）。`Origin: null`、空值和 `file://` 来源在所有端点都被拒绝，包括读接口：Chrome 里本地文件页面发的就是 `Origin: null`，而沙箱化的跨站 iframe 发的也是同一个值——所以本地文件前端要连 WS，必须从回环地址（或 Tauri webview）提供，否则会收到 HTTP 403。`textinput` 与 `shutdown` 另外只接受 POST，跨站网页无法用 `<img>`/链接这类简单 GET 触发。
 
 测试客户端与手动喂文本：
 
@@ -118,7 +118,7 @@ Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
 
 - **只对应这个构建**：H-code、RVA `0x15AFBA`、context `0x1A5771` 与上面的 exe SHA-256 是一套（v1.0.1 / 27669301）。测试时装了官方升级补丁；补丁不改 exe。
 - **Textractor 构建固定**：验证使用 Chenx221 fork `dev` release 的 `Textractor_260801.zip`（SHA-256 `86346c71ba961e993b8b40419d8720204ccaf8fe20606bbd267eb765ba2ff2ef`）。更新的构建可能可用，但未验证。
-- **不含游戏数据**：只有 `known_choices_cn.json`（17 组短选项文本）和测试里的少量台词；游戏内容版权归原权利方。不需要选项拆分时删掉 JSON，过滤器会退回通用切分。
+- **不含游戏数据**：只有 `known_choices_cn.json`（17 组短选项文本）和测试里的少量台词；游戏内容版权归原权利方。不需要选项拆分时删掉 JSON，过滤器会退回通用切分；表缺失或损坏时会给出警告（桥日志、`/health`、启动器），不会静默处理。
 - **选项表只有简中**；其他语言退回 1 标记/通用切分，0 标记累计帧里的未知选项可能仍粘在正文后。
 - **历史/回放**：backlog/save/load 帧丢弃且不写 `seen`，回滚后重放会重新发出；但本桥会话里**已经发过**的行在重放时仍会被全局 `seen` 压掉。
 - 同一时间只跑一份桥；不要在 2333 上同时开 Luna。
@@ -134,9 +134,9 @@ origin_policy.py                      Origin 白名单（只用标准库，有�
 inject_textractor.py                  LoadLibraryW 注入器
 text_filter.py                        Artemis 线程过滤 / 选项切分
 known_choices_cn.json                 17 组简中选项（见上）
-test_text_filter.py                   27 个过滤器单测
+test_text_filter.py                   29 个过滤器单测
 test_origin_policy.py                 11 个 Origin 策略单测（不依赖 aiohttp）
-ws_probe.py                           最小 WS 抓取客户端
+ws_probe.py                           最小 WS 抓取客户端（日志按 5 MB 轮转）
 requirements.txt                      aiohttp
 LICENSE                               MIT
 NOTICE                                第三方 / 游戏文本说明
@@ -159,7 +159,9 @@ docs/FINDINGS.md                      排查记录、Luna 为何失败、上游�
 - 文本已到达 WebSocket 客户端，包括选项帧与选后正文。
 - 桥从另一个目录重启、对同一游戏进程重新注入成功（`injector exit=0`、`pipe connected`）；重启后因游戏被关闭、未再推进，未能再抓一行做文本验证。
 - **2027-01-01 12:16 — 加固版桥（`8d07ba9`）实机端到端通过**：`injector exit=0`、`clients=1`，同一会话收到 4 帧，含 `【选择】1. 我其实也挺感谢你的。 2. 要是现在不照办，谁知道你之后会怎么说我。` 及选后正文 `直哉「要是现在不照办，谁知道你之后会怎么说我。」`；只有缩进标记的历史帧被丢弃。实测校验：`GET /api/textinput` → 405；带 `Origin: https://evil.example` 或 `Origin: null` 的 `POST textinput`/`shutdown` → 403。
-- `python -m unittest -v test_text_filter test_origin_policy` → 27 个过滤器 + 11 个 Origin 单测 OK（共 38 个）。
+- **2027-01-01 — 复审后续**：WS 与 `/health` 现在和写接口一样拒绝不透明来源（`Origin: null`、空值、`file://`），沙箱化跨站 iframe 不能再订阅或读 `lastText`；`start_bridge.cmd` 传出启动器退出码；`known_choices_cn.json` 缺失或损坏时在桥日志、`/health` 和启动器里给出警告，不再静默退回；队列丢行改为聚合计数；`ws_probe.log` 按 5 MB 轮转；中文 `/health` 示例与英文对齐。启动器的 aiohttp 探测改为只用 `find_spec` 定位、不再真正 import，因为有些机器上 import aiohttp 会触发 WMI 挂起；桥和 `ws_probe.py` 在 import aiohttp 前先 patch `platform`。
+- 本轮用单测 + aiohttp 测试服务器冒烟验证（未再开实机游戏会话）：WS/health 不带 `Origin`、回环、Tauri → 200/已连接；`Origin: null`、空值、`file://`、跨站 → 403；`GET /api/textinput` → 405；损坏的选项 JSON 在 `/health` 中可见；模拟 600 次队列丢行只写 3 条聚合 `QUEUE FULL` 日志；`ws_probe.py` 把 5 MB 日志轮转到 `.1`；桩启动脚本确认 `start_bridge.cmd` 原样返回 `start_bridge.ps1` 的 0/1/7，且 PowerShell 5.1 与 7.7 都能解析启动器。
+- `python -m unittest -v test_text_filter test_origin_policy` → 29 个过滤器 + 11 个 Origin 单测 OK（共 40 个）。
 
 更长的排查记录见 [docs/FINDINGS.md](docs/FINDINGS.md)。
 

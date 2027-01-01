@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from origin_policy import origin_allowed, write_origin_allowed
@@ -41,6 +42,8 @@ def forbidden_origin():
 
 class TextractorWsBridge:
     LOG_MAX_BYTES = 5 * 1024 * 1024
+    QUEUE_DROP_LOG_INTERVAL = 5.0
+    QUEUE_DROP_LOG_BATCH = 500
 
     def __init__(self, pid, root, seconds):
         self.pid = pid
@@ -61,6 +64,9 @@ class TextractorWsBridge:
         self.messages = 0
         self.text_filter = ArtemisTextFilter()
         self.log_lock = threading.Lock()
+        self.queue_dropped_total = 0
+        self.queue_dropped_pending = 0
+        self.queue_drop_last_log = 0.0
 
     def _rotate_log_if_needed(self):
         """Keep bridge logs bounded; the current file becomes ``<name>.1``.
@@ -99,14 +105,27 @@ class TextractorWsBridge:
         )
         threading.Thread(target=self.pump_output, daemon=True).start()
 
+    def _report_queue_drops(self):
+        """Write one aggregated line for all queue losses since the last report."""
+        pending = self.queue_dropped_pending
+        if not pending:
+            return
+        self.log(
+            f"QUEUE FULL: dropped {pending} oldest line(s) since last report "
+            f"(total dropped={self.queue_dropped_total}, queue size={self.lines.maxsize})"
+        )
+        self.queue_dropped_pending = 0
+        self.queue_drop_last_log = time.monotonic()
+
     def _enqueue_line(self, line):
         try:
             self.lines.put_nowait(line)
             return
         except asyncio.QueueFull:
             # Drop the oldest line rather than growing without bound or
-            # blocking the CLI reader thread. Log every loss: a text flood
-            # must not silently eat dialogue.
+            # blocking the CLI reader thread. Keep a counter and report losses
+            # in batches: during a frame flood, one log line per dropped frame
+            # would make the log itself part of the problem.
             try:
                 self.lines.get_nowait()
             except asyncio.QueueEmpty:
@@ -115,9 +134,15 @@ class TextractorWsBridge:
                 self.lines.put_nowait(line)
             except asyncio.QueueFull:
                 pass
-            self.log(
-                f"QUEUE FULL: dropped the oldest line (queue size={self.lines.maxsize})"
-            )
+            self.queue_dropped_total += 1
+            self.queue_dropped_pending += 1
+            now = time.monotonic()
+            if (
+                self.queue_dropped_total == 1
+                or self.queue_dropped_pending >= self.QUEUE_DROP_LOG_BATCH
+                or now - self.queue_drop_last_log >= self.QUEUE_DROP_LOG_INTERVAL
+            ):
+                self._report_queue_drops()
 
     def pump_output(self):
         try:
@@ -248,6 +273,9 @@ class TextractorWsBridge:
                     "cliRunning": bool(self.process and self.process.poll() is None),
                     "clients": len(self.clients),
                     "messages": self.messages,
+                    "knownChoices": len(self.text_filter.known_choices),
+                    "warnings": list(self.text_filter.warnings),
+                    "queueDropped": self.queue_dropped_total,
                     "lastCode": self.last_code,
                     "lastAt": self.last_at,
                     "lastText": self.last_text,
@@ -265,6 +293,14 @@ class TextractorWsBridge:
 
     async def run(self):
         self.loop = asyncio.get_running_loop()
+        # The filter stays usable without the option table, but a missing or
+        # malformed table must not disappear silently: repeat its warnings in
+        # the bridge log (the launcher and /health surface them too).
+        for warning in self.text_filter.warnings:
+            self.log(f"WARN {warning}")
+        self.log(
+            f"known_choices loaded {len(self.text_filter.known_choices)} option group(s)"
+        )
         app = web.Application()
         app.router.add_get("/api/ws/text/origin", self.ws_origin)
         app.router.add_post("/api/textinput", self.textinput)
@@ -316,6 +352,7 @@ class TextractorWsBridge:
                     self.process.terminate()
                     await asyncio.to_thread(self.process.wait, 5)
             await runner.cleanup()
+            self._report_queue_drops()
             self.log("bridge stopped")
 
 

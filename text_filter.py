@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 from collections import OrderedDict
 from pathlib import Path
 
@@ -44,11 +45,22 @@ class ArtemisTextFilter:
     CHOICE_PREFIX = "【选择】"
     KNOWN_CHOICES_FILE = "known_choices_cn.json"
 
-    def __init__(self):
+    def __init__(self, known_choices_path=None):
         self.seen = OrderedDict()
+        self.known_choices_path = (
+            Path(known_choices_path)
+            if known_choices_path is not None
+            else Path(__file__).with_name(self.KNOWN_CHOICES_FILE)
+        )
+        self.warnings = []
         self.known_choices = self.load_known_choices()
         self.known_option_keys = {self.key(option) for group in self.known_choices for option in group}
         self.last_body = ""
+
+    def warn(self, message):
+        """Record and print a non-fatal configuration warning."""
+        self.warnings.append(message)
+        print(f"warning: {message}", file=sys.stderr)
 
     def load_known_choices(self):
         """Load the fixed CN option sets extracted from this build's scripts.
@@ -56,20 +68,68 @@ class ArtemisTextFilter:
         This makes option detection independent of the frame shape: the select
         window sometimes prints both option texts appended to the currently
         displayed text page (0 markers), not only in a clean 1-marker frame.
+
+        A missing, unreadable or malformed table still falls back to the
+        generic splitter, but records a warning (and prints it) instead of
+        degrading silently. The bridge copies these warnings into its log and
+        ``/health`` response.
         """
-        path = Path(__file__).with_name(self.KNOWN_CHOICES_FILE)
+        path = self.known_choices_path
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            self.warn(f"{path.name} not found; using the generic option splitter")
             return []
-        groups = data.get("choices", data) if isinstance(data, dict) else data
+        except (OSError, UnicodeError) as exc:
+            self.warn(
+                f"could not read {path.name}: {exc}; using the generic option splitter"
+            )
+            return []
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            self.warn(
+                f"invalid JSON in {path.name}: {exc}; using the generic option splitter"
+            )
+            return []
+        if isinstance(data, dict):
+            groups = data.get("choices")
+            if groups is None:
+                self.warn(
+                    f"{path.name} has no 'choices' list; using the generic option splitter"
+                )
+                return []
+        elif isinstance(data, list):
+            groups = data
+        else:
+            self.warn(
+                f"{path.name} must be a list or an object with 'choices'; using the generic option splitter"
+            )
+            return []
+        if not isinstance(groups, list):
+            self.warn(
+                f"{path.name}: 'choices' is not a list; using the generic option splitter"
+            )
+            return []
         result = []
-        for group in groups or []:
+        skipped = 0
+        for group in groups:
             if not isinstance(group, (list, tuple)):
+                skipped += 1
                 continue
             options = tuple(str(option).strip() for option in group if str(option).strip())
             if len(options) >= 2:
                 result.append(options)
+            else:
+                skipped += 1
+        if skipped:
+            self.warn(
+                f"{path.name}: ignored {skipped} malformed or too-short option group(s)"
+            )
+        if not result:
+            self.warn(
+                f"{path.name}: no usable option sets; using the generic option splitter"
+            )
         return result
 
     def find_known_choice(self, body):
