@@ -90,7 +90,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
   - 丢弃连续重复、本会话已发过的行；
   - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。
 - 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（用 WebSocket 客户端验证过）。
-- `TextractorCLI.exe`（或游戏）退出后桥会跟着停止，不会一直空转：重开游戏后再跑一次 `start_bridge.cmd` 即可恢复。
+- `TextractorCLI.exe` 退出后桥会跟着停止，不会一直空转。只关游戏窗口时 `TextractorCLI.exe` 可能还活着、桥仍占着 2333：用 `POST /shutdown` 停掉，或重开游戏后直接再跑一次 `start_bridge.cmd`（会自动替换旧桥）。
 - 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。
 
 ### HTTP / WS 接口

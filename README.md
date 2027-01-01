@@ -91,7 +91,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout (UTF-
   - drops consecutive duplicates and already-seen lines within the session;
   - turns choice frames into `【选择】1. ... 2. ...` using `known_choices_cn.json` (17 option sets extracted read-only from the Steam CN script) and a generic splitter fallback.
 - Broadcasts each accepted line to every WebSocket client. The bridge is frontend-neutral; it was verified with a WebSocket client.
-- If `TextractorCLI.exe` (or the game) exits, the bridge stops instead of idling forever: start the game again and rerun `start_bridge.cmd` to recover.
+- If `TextractorCLI.exe` exits, the bridge stops instead of idling forever. Closing only the game window can leave `TextractorCLI.exe` alive and the bridge still holding port 2333: stop it with `POST /shutdown`, or just start the game again and rerun `start_bridge.cmd` (it replaces an old bridge).
 - Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder.
 
 ### HTTP / WS API

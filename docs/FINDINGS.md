@@ -50,6 +50,7 @@ Limitations: the CN table only covers Simplified Chinese; a replayed line that w
 - 10:31:33, 10:31:41, 10:31:52 choice frames detected and emitted as `【选择】1. ... 2. ...`; post-choice lines followed.
 - 10:44:45 bridge restarted from a moved folder on the same game process; `injector exit=0`, `pipe connected`, `clients=1`. The game was closed before the next advance, so no post-restart text line was captured.
 - 12:16: hardened bridge (`8d07ba9`) re-verified end-to-end on a fresh game session: `injector exit=0`, `clients=1`, four accepted frames including a `【选择】` frame and the post-choice line; marker-only history frames dropped. Live API checks: `GET /api/textinput` → 405; `POST` to `textinput`/`shutdown` with `Origin: https://evil.example` or `Origin: null` → 403.
+- 12:31: after the game and companion app were closed, `TextractorCLI.exe` stayed alive and the bridge kept holding port 2333 until `POST /shutdown` (then detach → CLI exit → bridge stopped). Closing only the game window is therefore not a reliable bridge stop; rerunning the launcher replaces the old bridge, or stop it explicitly with `/shutdown`.
 - 27/27 filter unit tests and 11/11 origin-policy unit tests pass (origin policy tests do not need aiohttp).
 
 ## Upstream references
