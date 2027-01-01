@@ -246,7 +246,7 @@ class ArtemisTextFilter:
         # dialogue that mentions a date mid-sentence is normal text.  Drop
         # history without seeding ``seen``: after a rollback or backlog jump the
         # game replays the scene as plain frames, and that replay must be
-        # allowed to reach Amadeus again.
+        # allowed to reach the connected frontend again.
         if self.HISTORY_DATE.match(body) or marker_count >= 2:
             return None
 
