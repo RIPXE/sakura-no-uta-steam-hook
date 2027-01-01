@@ -160,6 +160,7 @@ Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
 
 - Text reached the WebSocket client, including choice frames and post-choice lines.
 - The bridge was restarted from a different folder and re-injected successfully on the same game process (`injector exit=0`, `pipe connected`); a text line after that restart was not captured because the game was closed before the next advance.
+- **2027-01-01 12:16 — hardened bridge (`8d07ba9`) verified end-to-end**: `injector exit=0`, `clients=1`, four accepted frames in one session, including `【选择】1. 我其实也挺感谢你的。 2. 要是现在不照办，谁知道你之后会怎么说我。` followed by the post-choice line `直哉「要是现在不照办，谁知道你之后会怎么说我。」`; marker-only history frames were dropped. Live checks: `GET /api/textinput` → 405, and `POST` to `textinput`/`shutdown` with `Origin: https://evil.example` or `Origin: null` → 403.
 - `python -m unittest -v test_text_filter test_origin_policy` → 27 filter + 11 origin tests OK (38 total).
 
 Longer notes: [docs/FINDINGS.md](docs/FINDINGS.md).

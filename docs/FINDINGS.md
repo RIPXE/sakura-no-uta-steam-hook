@@ -49,6 +49,7 @@ Limitations: the CN table only covers Simplified Chinese; a replayed line that w
 - 10:31:09 first text frame; 10:31:12 multi-line cumulative frame; 10:31:18 backlog frame dropped; 10:31:27 new line after rollback.
 - 10:31:33, 10:31:41, 10:31:52 choice frames detected and emitted as `【选择】1. ... 2. ...`; post-choice lines followed.
 - 10:44:45 bridge restarted from a moved folder on the same game process; `injector exit=0`, `pipe connected`, `clients=1`. The game was closed before the next advance, so no post-restart text line was captured.
+- 12:16: hardened bridge (`8d07ba9`) re-verified end-to-end on a fresh game session (PID 200548): `injector exit=0`, `clients=1`, four accepted frames including a `【选择】` frame and the post-choice line; marker-only history frames dropped. Live API checks: `GET /api/textinput` → 405; `POST` to `textinput`/`shutdown` with `Origin: https://evil.example` or `Origin: null` → 403.
 - 27/27 filter unit tests and 11/11 origin-policy unit tests pass (origin policy tests do not need aiohttp).
 
 ## Upstream references

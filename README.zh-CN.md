@@ -158,6 +158,7 @@ docs/FINDINGS.md                      排查记录、Luna 为何失败、上游�
 
 - 文本已到达 WebSocket 客户端，包括选项帧与选后正文。
 - 桥从另一个目录重启、对同一游戏进程重新注入成功（`injector exit=0`、`pipe connected`）；重启后因游戏被关闭、未再推进，未能再抓一行做文本验证。
+- **2027-01-01 12:16 — 加固版桥（`8d07ba9`）实机端到端通过**：`injector exit=0`、`clients=1`，同一会话收到 4 帧，含 `【选择】1. 我其实也挺感谢你的。 2. 要是现在不照办，谁知道你之后会怎么说我。` 及选后正文 `直哉「要是现在不照办，谁知道你之后会怎么说我。」`；只有缩进标记的历史帧被丢弃。实测校验：`GET /api/textinput` → 405；带 `Origin: https://evil.example` 或 `Origin: null` 的 `POST textinput`/`shutdown` → 403。
 - `python -m unittest -v test_text_filter test_origin_policy` → 27 个过滤器 + 11 个 Origin 单测 OK（共 38 个）。
 
 更长的排查记录见 [docs/FINDINGS.md](docs/FINDINGS.md)。
