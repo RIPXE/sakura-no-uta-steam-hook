@@ -1,0 +1,7 @@
+Third-party and game-text notices
+
+Textractor (both the Artikash original and the Chenx221 fork) is a
+separate project licensed under GPL-3.0. It is not included in this
+repository; fetch_textractor.ps1 downloads it from its official release page.
+Game text quoted in tests / known_choices_cn.json remains the property of the
+respective rights holders.

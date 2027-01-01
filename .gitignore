@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Textractor build, downloaded by the user (not redistributed)
+Textractor_260801/
+Textractor_260801.zip
+Textractor_*/
+
+# Runtime output
+*.log
+ws_probe.log
+textractor_ws_bridge_*.log
+logs/
+bridge_runtime/
+screenshots/
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
