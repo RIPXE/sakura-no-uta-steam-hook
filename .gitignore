@@ -10,11 +10,13 @@ Textractor_*/
 
 # Runtime output
 *.log
+*.log.*
 ws_probe.log
 textractor_ws_bridge_*.log
 logs/
 bridge_runtime/
 screenshots/
+_textractor_tmp/
 
 # OS / editor
 Thumbs.db

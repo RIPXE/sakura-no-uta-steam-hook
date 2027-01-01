@@ -29,7 +29,10 @@ class ArtemisTextFilter:
     GOOD_CONTEXT = "1401A5771"
     INDENT_SAMPLE = "「」（）『』"
     HISTORY_MARKER = INDENT_SAMPLE  # kept for callers that still use the old name
-    HISTORY_DATE = re.compile(r"20\d{2}/\d{2}/\d{2}")
+    # Backlog/history entries start with a ``YYYY/MM/DD HH:MM`` timestamp.
+    # Anchor it to the start of the frame: a normal line that merely mentions a
+    # date somewhere inside it must not be treated as history and dropped.
+    HISTORY_DATE = re.compile(r"^\s*20\d{2}/\d{2}/\d{2}\s+\d{1,2}:\d{2}")
     CJK_OR_KANA = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
     QUOTED = re.compile(r"「[^」]*」")
     SPEAKER = re.compile(r"([\u4e00-\u9fffA-Za-z0-9_]{1,12})$")
@@ -239,10 +242,12 @@ class ArtemisTextFilter:
             return None
 
         # Dated log entries and frames that initialise several text layers are
-        # history panels.  Drop them without seeding ``seen``: after a rollback
-        # or backlog jump the game replays the scene as plain frames, and that
-        # replay must be allowed to reach Amadeus again.
-        if self.HISTORY_DATE.search(text) or marker_count >= 2:
+        # history panels.  Only a leading ``YYYY/MM/DD HH:MM`` timestamp counts:
+        # dialogue that mentions a date mid-sentence is normal text.  Drop
+        # history without seeding ``seen``: after a rollback or backlog jump the
+        # game replays the scene as plain frames, and that replay must be
+        # allowed to reach Amadeus again.
+        if self.HISTORY_DATE.match(body) or marker_count >= 2:
             return None
 
         # A known option set printed contiguously is the most reliable choice

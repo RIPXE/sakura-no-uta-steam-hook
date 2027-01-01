@@ -8,9 +8,9 @@ import struct
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
-from urllib.parse import urlparse
+
+from origin_policy import origin_allowed, write_origin_allowed
 
 # 2027-01-01: 本机 WMI 查询会无限挂起。aiohttp 导入时调用 platform.system()
 # -> platform.uname() -> WMI 查询（win32_ver/_get_machine_win32），导致桥接
@@ -29,42 +29,17 @@ if sys.platform == "win32":
     )
     platform._get_machine_win32 = lambda: _machine
 
-
-def origin_allowed(request):
-    """Only local callers may use the bridge.
-
-    No Origin header (curl, PowerShell, native apps), an opaque origin
-    ("null", e.g. a frontend opened from a local file), file:// pages, and
-    pages served from loopback are allowed. Any other web origin is a
-    cross-site page trying to reach 127.0.0.1 and is rejected.
-    """
-    origin = request.headers.get("Origin")
-    if origin is None:
-        return True
-    origin = origin.strip()
-    if origin in ("", "null"):
-        return True
-    try:
-        parsed = urlparse(origin)
-    except ValueError:
-        return False
-    if parsed.scheme == "file":
-        return True
-    return parsed.scheme in ("http", "https", "ws", "wss") and parsed.hostname in (
-        "127.0.0.1",
-        "localhost",
-        "::1",
-    )
+from aiohttp import web, WSMsgType
+from text_filter import ArtemisTextFilter
 
 
 def forbidden_origin():
     return web.Response(status=403, text="forbidden origin")
 
-from aiohttp import web, WSMsgType
-from text_filter import ArtemisTextFilter
-
 
 class TextractorWsBridge:
+    LOG_MAX_BYTES = 5 * 1024 * 1024
+
     def __init__(self, pid, root, seconds):
         self.pid = pid
         self.root = root
@@ -85,11 +60,29 @@ class TextractorWsBridge:
         self.text_filter = ArtemisTextFilter()
         self.log_lock = threading.Lock()
 
+    def _rotate_log_if_needed(self):
+        """Keep bridge logs bounded; the current file becomes ``<name>.1``.
+
+        The raw CLI stream contains game text, so an unbounded log is both a
+        disk-space and a privacy problem when the folder is zipped and shared.
+        """
+        try:
+            if self.log_path.exists() and self.log_path.stat().st_size >= self.LOG_MAX_BYTES:
+                backup = self.log_path.with_name(self.log_path.name + ".1")
+                backup.unlink(missing_ok=True)
+                self.log_path.replace(backup)
+        except OSError:
+            # A reader may hold the file open; keep appending and retry on the
+            # next write instead of losing the log line.
+            pass
+
     def log(self, message):
         line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {message}"
-        with self.log_lock, self.log_path.open("a", encoding="utf-8") as stream:
-            stream.write(line + "\n")
-            stream.flush()
+        with self.log_lock:
+            self._rotate_log_if_needed()
+            with self.log_path.open("a", encoding="utf-8") as stream:
+                stream.write(line + "\n")
+                stream.flush()
 
     def start_cli(self):
         self.process = subprocess.Popen(
@@ -107,9 +100,11 @@ class TextractorWsBridge:
     def _enqueue_line(self, line):
         try:
             self.lines.put_nowait(line)
+            return
         except asyncio.QueueFull:
             # Drop the oldest line rather than growing without bound or
-            # blocking the CLI reader thread.
+            # blocking the CLI reader thread. Log every loss: a text flood
+            # must not silently eat dialogue.
             try:
                 self.lines.get_nowait()
             except asyncio.QueueEmpty:
@@ -118,6 +113,9 @@ class TextractorWsBridge:
                 self.lines.put_nowait(line)
             except asyncio.QueueFull:
                 pass
+            self.log(
+                f"QUEUE FULL: dropped the oldest line (queue size={self.lines.maxsize})"
+            )
 
     def pump_output(self):
         try:
@@ -206,11 +204,33 @@ class TextractorWsBridge:
         return ws
 
     async def textinput(self, request):
-        if not origin_allowed(request):
+        if not write_origin_allowed(request):
             return forbidden_origin()
-        text = request.query.get("text", "")
+        # POST only: a cross-site <img>/GET cannot reach a side-effecting
+        # endpoint, and browsers send Origin on POST so the policy above
+        # applies. Opaque (null) origins are rejected for writes because a
+        # sandboxed cross-site iframe can produce them with a form POST.
+        # Accept JSON {"text": "..."} (documented) or a form field.
+        text = None
+        if request.content_type == "application/json":
+            try:
+                payload = await request.json()
+            except Exception:
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                text = payload["text"]
+        elif request.can_read_body:
+            try:
+                form = await request.post()
+            except Exception:
+                form = None
+            if form is not None and isinstance(form.get("text"), str):
+                text = form["text"]
         if not text:
-            return web.Response(status=400, text="missing text")
+            return web.Response(
+                status=400,
+                text='missing text: POST application/json body {"text": "..."} or form field text',
+            )
         self.log(f"API textinput {text}")
         await self.broadcast(text)
         return web.Response(text="ok")
@@ -236,7 +256,7 @@ class TextractorWsBridge:
         )
 
     async def shutdown(self, request):
-        if not origin_allowed(request):
+        if not write_origin_allowed(request):
             return forbidden_origin()
         self.stop_event.set()
         return web.Response(text="stopping")
@@ -245,7 +265,7 @@ class TextractorWsBridge:
         self.loop = asyncio.get_running_loop()
         app = web.Application()
         app.router.add_get("/api/ws/text/origin", self.ws_origin)
-        app.router.add_get("/api/textinput", self.textinput)
+        app.router.add_post("/api/textinput", self.textinput)
         app.router.add_get("/health", self.health)
         app.router.add_post("/shutdown", self.shutdown)
         runner = web.AppRunner(app)
@@ -308,6 +328,12 @@ def main():
         asyncio.run(bridge.run())
     except KeyboardInterrupt:
         pass
+    except Exception as exc:
+        # The launcher starts this process hidden, so an unhandled traceback
+        # would otherwise vanish. Record bind/injection/startup failures in
+        # the bridge log, which the launcher prints on timeout.
+        bridge.log(f"FATAL {type(exc).__name__}: {exc}")
+        raise
 
 
 if __name__ == "__main__":

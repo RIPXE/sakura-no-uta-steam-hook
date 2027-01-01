@@ -36,6 +36,14 @@ class ArtemisTextFilterTest(unittest.TestCase):
         self.assertIsNone(self.filter.clean(GOOD, "2026/12/21 17:42ＯＰ自那一天以来……"))
         self.assertIsNone(self.filter.clean(GOOD, M))
 
+    def test_dialogue_mentioning_a_date_is_not_history(self):
+        line = "直哉「2026/12/21 17:42，我到了教堂。」"
+        self.assertEqual(self.filter.clean(GOOD, line), line)
+
+    def test_narration_starting_with_a_date_without_a_timestamp_is_not_history(self):
+        narration = "2026/12/21，我第一次来到这里。"
+        self.assertEqual(self.filter.clean(GOOD, narration), narration)
+
     def test_rejects_consecutive_duplicate(self):
         self.assertIsNotNone(self.filter.clean(GOOD, "神父「当然。」"))
         self.assertIsNone(self.filter.clean(GOOD, "神父「当然。」"))

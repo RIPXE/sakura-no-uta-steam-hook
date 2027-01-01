@@ -32,7 +32,11 @@ function Test-PythonCandidate {
     param([string]$Exe, [string[]]$PyArgs)
     if (-not $Exe -or $Exe -match '\\WindowsApps\\') { return $false }
     try {
-        $probe = @($PyArgs) + @('-c', 'import struct,sys; print(struct.calcsize("P")*8); print("%d.%d" % sys.version_info[:2])')
+        # Quote-free on purpose: Windows PowerShell 5.1 and PowerShell 7 pass
+        # embedded double quotes to native programs differently, so a probe
+        # containing "P" / "%d.%d" breaks when the script is run directly under
+        # pwsh. chr(80) is "P" and chr(46) is "."; there is nothing to escape.
+        $probe = @($PyArgs) + @('-c', 'import struct,sys;print(struct.calcsize(chr(80))*8);print(str(sys.version_info[0])+chr(46)+str(sys.version_info[1]))')
         $out = @(& $Exe @probe 2>$null)
         if ($LASTEXITCODE -ne 0 -or $out.Count -lt 2) { return $false }
         if ([int]$out[0] -ne 64) { return $false }
@@ -84,6 +88,24 @@ function Get-BridgeHealth {
         return Invoke-RestMethod -Uri $healthUrl -Method Get -TimeoutSec 3
     } catch {
         return $null
+    }
+}
+
+function Test-PortInUse {
+    # Plain TCP connect: Get-NetTCPConnection uses WMI on some machines and can
+    # hang. A listener that is not our bridge makes /health fail, so test the
+    # port directly to explain it before spending 45 s waiting for a timeout.
+    param([string]$HostName = '127.0.0.1', [int]$Port = 2333, [int]$TimeoutMs = 600)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect($HostName, $Port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne($TimeoutMs)) { return $false }
+        $client.EndConnect($iar)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
     }
 }
 
@@ -163,6 +185,14 @@ if ($h) {
     }
 }
 
+# 2b) Something else on 2333? No /health, but the port refuses to be freed:
+# the bridge would fail at bind and the launcher would only see a timeout.
+if (Test-PortInUse -HostName '127.0.0.1' -Port 2333 -TimeoutMs 600) {
+    Write-Host 'Port 2333 is already in use by another program (it is not this bridge: /health gave no bridge service marker).'
+    Write-Host 'Close that program (or the old bridge) and run this script again.'
+    exit 1
+}
+
 # 3) Resolve Python and check aiohttp
 try {
     $py = Resolve-Python $Python
@@ -196,6 +226,11 @@ $ready = $false
 $h = $null
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 800
+    if (Test-Path -LiteralPath $log) {
+        # The bridge rotates its log at 5 MB; if that happened since the last
+        # poll the file is now shorter than the saved offset.
+        if ((Get-Item -LiteralPath $log).Length -lt $offset) { $offset = 0L }
+    }
     $h = Get-BridgeHealth
     if ($h -and $h.pid -eq $GamePid -and $h.cliRunning) {
         if ((Read-NewLog $log $offset) -match 'injector exit=0') {

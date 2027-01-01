@@ -36,8 +36,8 @@ This is why no H-code is passed by the bridge: `Textractor_260801` finds the Art
 The CLI's raw output is cumulative: every text-layer redraw re-prints the whole page, and the backlog re-prints old pages with extra `「」（）『』` indent samples. A naive client sees duplicate and history text. `text_filter.py` implements the rules observed for this build:
 
 - accept only context `1401A5771`;
-- drop `「」（）『』` samples, marker-only frames, dates, frames with markers in non-leading positions;
-- treat frames with ≥2 leading markers or dates as backlog/save/load: drop and do **not** add their lines to `seen` (so rollback playback can re-emit);
+- drop `「」（）『』` samples, marker-only frames, frames with markers in non-leading positions, and a leading backlog timestamp (`YYYY/MM/DD HH:MM`); a dialogue line that merely mentions a date mid-sentence is kept;
+- treat frames with ≥2 leading markers or a leading backlog timestamp as backlog/save/load: drop and do **not** add their lines to `seen` (so rollback playback can re-emit);
 - drop consecutive duplicates and lines already emitted in this session;
 - choice handling: `known_choices_cn.json` holds 17 unique CN option groups (all 2 options) extracted read-only from the Steam CN script. When a frame contains an entire known group consecutively, the prefix text is emitted, then `【选择】1. ... 2. ...`, then any suffix. A generic splitter handles clean 1-marker option frames for unknown sets.
 
@@ -49,7 +49,7 @@ Limitations: the CN table only covers Simplified Chinese; a replayed line that w
 - 10:31:09 first text frame; 10:31:12 multi-line cumulative frame; 10:31:18 backlog frame dropped; 10:31:27 new line after rollback.
 - 10:31:33, 10:31:41, 10:31:52 choice frames detected and emitted as `【选择】1. ... 2. ...`; post-choice lines followed.
 - 10:44:45 bridge restarted from a moved folder on the same game process; `injector exit=0`, `pipe connected`, `clients=1`. The game was closed before the next advance, so no post-restart text line was captured.
-- 25/25 filter unit tests pass.
+- 27/27 filter unit tests and 11/11 origin-policy unit tests pass (origin policy tests do not need aiohttp).
 
 ## Upstream references
 

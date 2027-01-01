@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-环境：Windows 10/11 x64、64 位 Python 3.10+（含 `aiohttp`，已在 Python 3.12 验证）、PowerShell 5.1+。
+环境：Windows 10/11 x64、64 位 Python 3.10+（含 `aiohttp`，已在 Python 3.12 验证）、PowerShell 5.1+（已在 5.1 与 7.7 验证）。
 
 ```powershell
 git clone https://github.com/RIPXE/sakura-no-uta-steam-hook
@@ -39,14 +39,19 @@ cd sakura-no-uta-steam-hook
 #    GitHub 连不上时脚本会退到 ghproxy.net 镜像，两种来源都强制校验钉死的 SHA-256）
 powershell -ExecutionPolicy Bypass -File fetch_textractor.ps1
 
-# 2. 安装桥的唯一依赖
-python -m pip install -r requirements.txt
+# 2. 建独立环境并安装桥的唯一依赖
+#    （start_bridge.cmd 优先用 .venv\Scripts\python.exe，所以装进去的就是启动器会用的解释器；
+#    需要 64 位 Python 3.10+）
+py -3-64 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # 3. 启动樱之诗（Steam AppID 4818880），然后：
 start_bridge.cmd
 ```
 
-`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。之后关掉启动器窗口不影响桥。
+`py -3-64` 会选 64 位 Python；没有 `py` 启动器就用你要用的 64 位 Python 建环境（`<path>\python.exe -m venv .venv`）。装进 `.venv` 可以避免依赖被装进 PATH 里另一个 `python`、而启动器最终用了别的解释器。
+
+`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。若 2333 已被别的程序占用，现在会立刻说明，不再干等 45 秒超时。之后关掉启动器窗口不影响桥。
 
 可选参数：
 
@@ -77,27 +82,37 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
 ```
 
 - 启动 `Textractor_260801\x64\TextractorCLI.exe`，发 `attach -P<pid>`。
-- 用 `LoadLibraryW` 注入 `texthook.dll`（`inject_textractor.py`，不需要编译器），CLI 随后连接到注入的 DLL。
+- 用 `LoadLibraryW` 注入 `texthook.dll`（`inject_textractor.py`，不需要编译器），CLI 随后连接到注入的 DLL。单独运行注入器时也会拒绝非 `sakuranouta.exe` 的目标；遇到 Win32 错误 5 会提示游戏与注入器需要相同权限（游戏以管理员运行时注入器也要提权）。
 - 解析 CLI 输出 `[header] text`，只保留 context `1401A5771` 的 `Artemis` 线程。
 - `text_filter.py` 清洗文本、去掉界面噪声：
   - 丢弃 `「」（）『』` 缩进样本与只有标记的帧；
-  - ≥2 个标记或带日期的帧视为 backlog/历史（丢弃且**不写入**已读缓存）；
+  - 行首 ≥2 个标记、或行首是 `YYYY/MM/DD HH:MM` backlog 时间戳的帧视为 backlog/历史（丢弃且**不写入**已读缓存）；台词正文里只是提到日期不会被当成历史；
   - 丢弃连续重复、本会话已发过的行；
   - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。
 - 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（本地用 VN 伴侣程序验证过）。
+- `TextractorCLI.exe`（或游戏）退出后桥会跟着停止，不会一直空转：重开游戏后再跑一次 `start_bridge.cmd` 即可恢复。
+- 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。
 
 ### HTTP / WS 接口
 
 | 端点 | 用途 |
 |---|---|
 | `ws://127.0.0.1:2333/api/ws/text/origin` | 订阅清洗后的 UTF-8 文本帧（连上就收，无需先发消息） |
-| `GET http://127.0.0.1:2333/health` | `{"pid":..., "cliRunning":true, "clients":..., "messages":..., "lastCode":"HS65001#-44@14015AFBA", ...}` |
-| `GET http://127.0.0.1:2333/api/textinput?text=...` | 广播测试文本 |
+| `GET http://127.0.0.1:2333/health` | `{"service":"sakura-no-uta-steam-hook-bridge", "pid":..., "cliRunning":true, "clients":..., "messages":..., "lastCode":"HS65001#-44@14015AFBA", ...}` |
+| `POST http://127.0.0.1:2333/api/textinput` | 广播测试文本；JSON body `{"text":"..."}`（也接受表单字段 `text`）；`GET` 返回 405 |
 | `POST http://127.0.0.1:2333/shutdown` | 停桥 |
 
-桥只监听本地回环，并拒绝 `Origin` 为非本地网页来源的请求（跨站网页不能读文本流、注入文本或关掉桥）。从本地文件打开（`Origin: null` / `file://`）、由 `localhost`/`127.0.0.1` 提供服务、或不带 `Origin` 头的前端可以正常连接；由其他来源提供服务的前端会收到 HTTP 403。
+桥只监听本地回环，并拒绝 `Origin` 为非本地网页来源的请求（跨站网页不能读文本流、注入文本或关掉桥）。读接口（WS、health）允许从本地文件打开（`Origin: null` / `file://`）、由 `localhost`/`127.0.0.1`/`[::1]` 提供服务、Tauri 本地 webview（`http(s)://tauri.localhost`）、或不带 `Origin` 头的前端；由其他来源提供服务的前端会收到 HTTP 403。`textinput` 与 `shutdown` 只接受 POST，跨站网页无法用 `<img>`/链接这类简单 GET 触发；这两个写接口还拒绝 `null`/`file://` 来源（沙箱化的跨站 iframe 可以用表单 POST 发出 `Origin: null`）。写接口请用不带 `Origin` 的原生工具（curl、PowerShell）或回环/Tauri 来源；本地文件页面仍可订阅 WS 文本流。
 
-测试客户端：`python ws_probe.py`（日志写到同目录 `ws_probe.log`）。
+测试客户端与手动喂文本：
+
+```powershell
+python ws_probe.py            # 日志写到同目录 ws_probe.log
+
+# 给已连接的 WS 客户端喂一行测试文本
+Invoke-RestMethod 'http://127.0.0.1:2333/api/textinput' -Method Post `
+  -ContentType 'application/json' -Body '{"text":"测试"}'
+```
 
 ## 构建绑定与限制
 
@@ -115,14 +130,18 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
 start_bridge.cmd / start_bridge.ps1   一键启动/重连桥（自动找 PID + 等健康）
 fetch_textractor.ps1                  下载并校验 Textractor_260801.zip
 textractor_ws_bridge.py               TextractorCLI <-> WebSocket 桥
+origin_policy.py                      Origin 白名单（只用标准库，有单测）
 inject_textractor.py                  LoadLibraryW 注入器
 text_filter.py                        Artemis 线程过滤 / 选项切分
 known_choices_cn.json                 17 组简中选项（见上）
-test_text_filter.py                   25 个单测
+test_text_filter.py                   27 个过滤器单测
+test_origin_policy.py                 11 个 Origin 策略单测（不依赖 aiohttp）
 ws_probe.py                           最小 WS 抓取客户端
 requirements.txt                      aiohttp
+LICENSE                               MIT
+NOTICE                                第三方 / 游戏文本说明
+.gitignore                            忽略 Textractor 二进制、日志、venv、临时目录
 docs/FINDINGS.md                      排查记录、Luna 为何失败、上游链接
-NOTICE                               第三方 / 游戏文本说明
 ```
 
 ## 验证记录（2027-01-01，build 27669301）
@@ -139,7 +158,7 @@ NOTICE                               第三方 / 游戏文本说明
 
 - 文本已到达 WebSocket 客户端，包括选项帧与选后正文。
 - 桥从另一个目录重启、对同一游戏进程重新注入成功（`injector exit=0`、`pipe connected`）；重启后因游戏被关闭、未再推进，未能再抓一行做文本验证。
-- `python -m unittest -v test_text_filter` → 25/25 OK。
+- `python -m unittest -v test_text_filter test_origin_policy` → 27 个过滤器 + 11 个 Origin 单测 OK（共 38 个）。
 
 更长的排查记录见 [docs/FINDINGS.md](docs/FINDINGS.md)。
 
