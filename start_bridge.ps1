@@ -1,6 +1,7 @@
 ﻿param(
     [int]$GamePid = 0,
-    [string]$Python = ''
+    [string]$Python = '',
+    [switch]$NoPause
 )
 
 # One-click launcher for the Sakura no Uta (Steam 10th) text-hook bridge.
@@ -14,6 +15,7 @@
 # Options:
 #   -GamePid <pid>     use this game PID instead of auto-detecting sakuranouta.exe
 #   -Python <path>     use this python.exe (must have aiohttp installed)
+#   -NoPause           accepted for start_bridge.cmd; do not pause on failure
 #
 # Exit codes: 0 = ready or already running for the current game; 1 = failed.
 

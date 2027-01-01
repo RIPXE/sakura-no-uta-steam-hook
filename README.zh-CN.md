@@ -51,13 +51,14 @@ start_bridge.cmd
 
 `py -3-64` 会选 64 位 Python；没有 `py` 启动器就用你要用的 64 位 Python 建环境（`<path>\python.exe -m venv .venv`）。装进 `.venv` 可以避免依赖被装进 PATH 里另一个 `python`、而启动器最终用了别的解释器。
 
-`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。若 2333 已被别的程序占用，现在会立刻说明，不再干等 45 秒超时。`.cmd` 会把启动器的退出码传出去（`0` = 就绪或无需操作，`1` = 失败），脚本化调用可以据此判断；双击运行时仍会 `pause` 停住窗口。之后关掉启动器窗口不影响桥。
+`start_bridge.cmd` 会自动找 `sakuranouta.exe` 的 PID、检查 `http://127.0.0.1:2333/health`；需要时以隐藏独立进程启动桥，等到注入成功（`injector exit=0`）才报“就绪”。若 2333 已被别的程序占用，现在会立刻说明，不再干等 45 秒超时。`.cmd` 会把启动器的退出码传出去（`0` = 就绪或无需操作，`1` = 失败），脚本化调用可以据此判断。成功时窗口直接关闭；失败时才会 `pause`，方便双击运行时看报错。脚本自己处理失败时可加 `-NoPause` 跳过等待。之后关掉启动器窗口不影响桥。
 
 可选参数：
 
 ```powershell
 start_bridge.cmd -GamePid 12345
 start_bridge.cmd -Python C:\Path\To\python.exe
+start_bridge.cmd -NoPause              # 失败时不暂停（脚本化调用）
 ```
 
 ### 直接用 Textractor GUI
@@ -91,7 +92,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
   - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。若 JSON 缺失、读不了或格式损坏，桥会写 `WARN` 日志、在 `/health` 的 `warnings` 里给出提示，`start_bridge.cmd` 也会打印；选项识别仍退回通用切分，不会因此启动失败。
 - 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（用 WebSocket 客户端验证过）。
 - `TextractorCLI.exe` 退出后桥会跟着停止，不会一直空转。只关游戏窗口时 `TextractorCLI.exe` 可能还活着、桥仍占着 2333：用 `POST /shutdown` 停掉，或重开游戏后直接再跑一次 `start_bridge.cmd`（会自动替换旧桥）。
-- 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。队列满时丢最旧的行，并按聚合的 `QUEUE FULL: dropped N oldest line(s) ...`（计数 + 总数）记录，不再每丢一帧写一条，避免帧洪水时日志本身变成额外负担。`ws_probe.log` 也按 5 MB 轮转。
+- 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。队列满时丢最旧的行，并按聚合的 `QUEUE FULL: dropped N oldest line(s) ...`（计数 + 总数）记录，不再每丢一帧写一条，避免帧洪水时日志本身变成额外负担；退出时（包括致命错误路径）会强制 flush 尚未写出的计数，不会把攒批弄丢。`ws_probe.log` 也按 5 MB 轮转。
 
 ### HTTP / WS 接口
 

@@ -105,8 +105,13 @@ class TextractorWsBridge:
         )
         threading.Thread(target=self.pump_output, daemon=True).start()
 
-    def _report_queue_drops(self):
-        """Write one aggregated line for all queue losses since the last report."""
+    def flush_queue_drops(self):
+        """Write one aggregated line for all queue losses since the last report.
+
+        Also called on shutdown (including the ``main`` error path) so a batch
+        that is waiting for the next interval or batch threshold is not lost
+        when the bridge exits.
+        """
         pending = self.queue_dropped_pending
         if not pending:
             return
@@ -142,7 +147,7 @@ class TextractorWsBridge:
                 or self.queue_dropped_pending >= self.QUEUE_DROP_LOG_BATCH
                 or now - self.queue_drop_last_log >= self.QUEUE_DROP_LOG_INTERVAL
             ):
-                self._report_queue_drops()
+                self.flush_queue_drops()
 
     def pump_output(self):
         try:
@@ -336,6 +341,10 @@ class TextractorWsBridge:
             else:
                 await wait
         finally:
+            # Flush pending drop counters before the slower detach/cleanup
+            # steps, then once more after cleanup and in main()'s finally so
+            # nothing is left unreported on any exit path.
+            self.flush_queue_drops()
             line_task.cancel()
             if self.process and self.process.poll() is None:
                 if self.write_cli(f"detach -P{self.pid}\n"):
@@ -352,7 +361,7 @@ class TextractorWsBridge:
                     self.process.terminate()
                     await asyncio.to_thread(self.process.wait, 5)
             await runner.cleanup()
-            self._report_queue_drops()
+            self.flush_queue_drops()
             self.log("bridge stopped")
 
 
@@ -373,6 +382,10 @@ def main():
         # the bridge log, which the launcher prints on timeout.
         bridge.log(f"FATAL {type(exc).__name__}: {exc}")
         raise
+    finally:
+        # Asyncio.run has joined the loop here; flush anything still pending
+        # even when run() failed before reaching its own finally block.
+        bridge.flush_queue_drops()
 
 
 if __name__ == "__main__":

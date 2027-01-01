@@ -52,13 +52,14 @@ start_bridge.cmd
 
 `py -3-64` picks a 64-bit Python; without the `py` launcher, create `.venv` with the 64-bit Python you want (`<path>\python.exe -m venv .venv`). Installing into `.venv` avoids installing the dependency into a different PATH `python` than the launcher ends up using.
 
-`start_bridge.cmd` finds `sakuranouta.exe`, checks `http://127.0.0.1:2333/health`, starts the bridge as a hidden detached process if needed, and waits for the first successful injection (`injector exit=0`). If another program already owns port 2333 it now says so immediately instead of waiting for the 45 s timeout. The `.cmd` forwards the launcher exit code (`0` = ready or already running, `1` = failed), so scripted callers can detect failure; a double-click keeps the window open with `pause`. Close the launcher window afterwards; the bridge keeps running.
+`start_bridge.cmd` finds `sakuranouta.exe`, checks `http://127.0.0.1:2333/health`, starts the bridge as a hidden detached process if needed, and waits for the first successful injection (`injector exit=0`). If another program already owns port 2333 it now says so immediately instead of waiting for the 45 s timeout. The `.cmd` forwards the launcher exit code (`0` = ready or already running, `1` = failed), so scripted callers can detect failure. On success the window closes; on failure it pauses so a double-click can read the error. Pass `-NoPause` to skip that pause when a script handles the failure itself. Close the launcher window afterwards; the bridge keeps running.
 
 Optional arguments (forwarded to `start_bridge.ps1`):
 
 ```powershell
 start_bridge.cmd -GamePid 12345
 start_bridge.cmd -Python C:\Path\To\python.exe
+start_bridge.cmd -NoPause              # do not pause on failure (scripted use)
 ```
 
 ### Using Textractor's GUI instead
@@ -92,7 +93,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout (UTF-
   - turns choice frames into `【选择】1. ... 2. ...` using `known_choices_cn.json` (17 option sets extracted read-only from the Steam CN script) and a generic splitter fallback. If the JSON is missing, unreadable, or malformed, the bridge writes a `WARN` line, exposes it in `/health` (`warnings`), and `start_bridge.cmd` prints it; option detection still falls back to the generic splitter instead of failing.
 - Broadcasts each accepted line to every WebSocket client. The bridge is frontend-neutral; it was verified with a WebSocket client.
 - If `TextractorCLI.exe` exits, the bridge stops instead of idling forever. Closing only the game window can leave `TextractorCLI.exe` alive and the bridge still holding port 2333: stop it with `POST /shutdown`, or just start the game again and rerun `start_bridge.cmd` (it replaces an old bridge).
-- Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder. When the queue overflows, the oldest frames are dropped and reported as aggregated `QUEUE FULL: dropped N oldest line(s) ...` lines (count + total), not one line per dropped frame, so a frame flood does not turn the log into an extra bottleneck. `ws_probe.log` also rotates at 5 MB.
+- Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder. When the queue overflows, the oldest frames are dropped and reported as aggregated `QUEUE FULL: dropped N oldest line(s) ...` lines (count + total), not one line per dropped frame, so a frame flood does not turn the log into an extra bottleneck; any pending count is force-flushed on exit (including the fatal-error path) so it is not lost with a pending batch. `ws_probe.log` also rotates at 5 MB.
 
 ### HTTP / WS API
 
