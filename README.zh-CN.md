@@ -21,7 +21,7 @@
 - [LunaTranslator #2704](https://github.com/HIllya51/LunaTranslator/issues/2704)：该游戏的适配请求（维护者回复上传资源“not runable”）。
 - [MeguLit #2898](https://github.com/ilynthn/MeguLit/issues/2898)：独立探针判为 `decode-suspect`，已 closed / Not planned。
 - [Textractor PR #1182](https://github.com/Artikash/Textractor/pull/1182)：Artemis x64 hook，未合并；官方 Textractor 只有旧的 32 位 Artemis hook。
-- 用户明确**拒绝 OCR**（慢、会认错）。
+- **不使用 OCR**：慢且会认错。
 
 可用方案：Chenx221/Textractor 的 **Artemis** 引擎 hook。它在 RVA `0x15AFBA`（绝对地址 `0x14015AFBA`）插入 hook，报告 H-code `HS65001#-44@14015AFBA`，RDI 为当前 UTF-8 字符串；正常正文线程的 context 是 `0x1A5771`（`1401A5771`）。其它 context（`1401A5C02`、`1401A8611`）是乱码，由过滤器丢弃。
 
@@ -89,7 +89,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout(UTF-1
   - 行首 ≥2 个标记、或行首是 `YYYY/MM/DD HH:MM` backlog 时间戳的帧视为 backlog/历史（丢弃且**不写入**已读缓存）；台词正文里只是提到日期不会被当成历史；
   - 丢弃连续重复、本会话已发过的行；
   - 选项帧输出为 `【选择】1. ... 2. ...`：用 `known_choices_cn.json`（17 组，只读提取自 Steam 简中脚本）+ 通用兜底切分。
-- 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（本地用 VN 伴侣程序验证过）。
+- 把通过过滤的文本广播给所有 WS 客户端；桥不绑定具体前端（用 WebSocket 客户端验证过）。
 - `TextractorCLI.exe`（或游戏）退出后桥会跟着停止，不会一直空转：重开游戏后再跑一次 `start_bridge.cmd` 即可恢复。
 - 桥日志（`textractor_ws_bridge_<pid>.log`）会记录 CLI 原始输出（含台词）用于排查；日志已被 gitignore，按 5 MB 轮转（保留一个 `.1` 备份）；打包分享目录时不要带上日志。
 

@@ -12,10 +12,12 @@ from pathlib import Path
 
 from origin_policy import origin_allowed, write_origin_allowed
 
-# 2027-01-01: 本机 WMI 查询会无限挂起。aiohttp 导入时调用 platform.system()
-# -> platform.uname() -> WMI 查询（win32_ver/_get_machine_win32），导致桥接
-# 卡在 import stage（无日志、无监听）。导入 aiohttp 前绕过这两处 WMI 调用，
-# 返回值从本机实际版本/架构推导，不写死某一台机器的数字。
+# On some Windows machines the WMI query behind platform.win32_ver() /
+# platform._get_machine_win32() hangs forever. aiohttp imports platform.system()
+# -> platform.uname() -> WMI while importing, which would stall the bridge before
+# it logs or listens. Bypass those two calls before importing aiohttp and derive
+# the values from the running Windows version and architecture instead of
+# hard-coding one machine's numbers.
 if sys.platform == "win32":
     _winver = sys.getwindowsversion()
     _machine = os.environ.get("PROCESSOR_ARCHITECTURE") or (

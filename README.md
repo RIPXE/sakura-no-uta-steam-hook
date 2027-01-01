@@ -21,7 +21,7 @@ This repository is **not** a LunaTranslator fix. It documents a working non-OCR 
 - [LunaTranslator #2704](https://github.com/HIllya51/LunaTranslator/issues/2704): the game request for this title (maintainer replied that the supplied resource is not runnable).
 - [MeguLit #2898](https://github.com/ilynthn/MeguLit/issues/2898): its independent Artemis probe classifies this game as `decode-suspect`, closed as *Not planned*.
 - [Textractor PR #1182](https://github.com/Artikash/Textractor/pull/1182): Artemis x64 engine hook, still unmerged; official Textractor only has the old 32-bit Artemis hook.
-- OCR was explicitly rejected by the person this was built for: slow and error-prone.
+- OCR is not used: slow and error-prone.
 
 What does work: the **Artemis** hook in the Chenx221/Textractor fork. On this game it inserts a hook at RVA `0x15AFBA` (absolute `0x14015AFBA`) and reports the hook code `HS65001#-44@14015AFBA`. The text pointer is in **RDI**, the current UTF-8 string; the normal dialogue thread has context `0x1A5771` (`1401A5771`). Other contexts (`1401A5C02`, `1401A8611`) emit garbage and are dropped by the filter.
 
@@ -90,7 +90,7 @@ sakuranouta.exe ──(Artemis hook)──> TextractorCLI.exe ──stdout (UTF-
   - treats frames with ≥2 leading indent markers or a leading `YYYY/MM/DD HH:MM` backlog timestamp as history (dropped, and **not** added to the seen cache); a dialogue line that merely mentions a date mid-sentence is kept;
   - drops consecutive duplicates and already-seen lines within the session;
   - turns choice frames into `【选择】1. ... 2. ...` using `known_choices_cn.json` (17 option sets extracted read-only from the Steam CN script) and a generic splitter fallback.
-- Broadcasts each accepted line to every WebSocket client. The bridge is frontend-neutral; it was verified with a local VN companion app.
+- Broadcasts each accepted line to every WebSocket client. The bridge is frontend-neutral; it was verified with a WebSocket client.
 - If `TextractorCLI.exe` (or the game) exits, the bridge stops instead of idling forever: start the game again and rerun `start_bridge.cmd` to recover.
 - Bridge logs (`textractor_ws_bridge_<pid>.log`) keep the raw CLI stream, including game text, for debugging. They are gitignored and rotate at 5 MB (one `.1` backup); don't attach or share them with the folder.
 
